@@ -1,5 +1,7 @@
 # DrugScheduler Intake — Maintenance & Deployment Guide
 
+> **Current build: v24 (2026-12-05).** The site now has two files, `index.html` and `stack_rules.json`, and shows an instant schedule right after submit. See **§23** for what changed, what to run and where. Earlier sections still apply.
+
 ## 1. Purpose of this interface
 
 `index.html` is the public user-intake interface for the DrugScheduler project.
@@ -802,3 +804,53 @@ public.intake_responses
 ```text
 index.html
 ```
+
+---
+
+## 23. v24 update (2026-12-05): instant schedule, rules file, schedule-page journey
+
+### What is in the repository now
+
+```text
+index.html                  the site (v24)
+stack_rules.json            interaction rules for the browser (generated, see below) — must sit next to index.html
+sql/                        Supabase SQL, run once each in the SQL editor, in date order
+docs/                       schedule JSON contract (v24) and platform design notes
+dev/build/                  how index.html is built (base page + patches + new_js.js + new_css.css)
+dev/tests/                  browser tests against a fake Supabase
+dev/bench/                  in-browser heuristic vs exact MILP (Gurobi / HiGHS)
+```
+
+Versions in this build: `uiVersion` v24, schedule wording `j6`, choice experiment `e3` (counts only, no numbers), rules file version 1.
+
+### What the site does now
+
+- Right after submit, the success page builds a first-look schedule in the browser: Stack check (pairs, network, can the stack keep every rule), suggested schedule, 2–3 "Which would you pick?" questions, Try changes. No Supabase or Gurobi is needed to show it.
+- The study team's schedule still follows in 2–3 days at `?view=schedule&code=…`; `?view=schedule&demo=1` shows an example.
+- Answers to the questions and saved changes go to `public.intake_schedule_choices` through `save_schedule_choice_by_code` (`choice->>'source'` = `instant` or `schedule_page`).
+
+### Where to run what
+
+| When | Where | What |
+|---|---|---|
+| Once, now | Supabase → SQL Editor → New query | paste and run `sql/2026-12-05_v24_save_schedule_choice.sql` (safe to run again) |
+| Rules or products changed | your local `drugscheduler-datasets` folder | `python3 tools/stack_rules/build_stack_rules.py staging/dataset ../drugscheduler_intake/stack_rules.json staging/dataset/rule_parameters.csv staging/dataset/rule_plain_text.csv` |
+| Page changed | `dev/build/` | `python3 patch.py index.base.html ../../index.html new_css.css new_js.js` |
+| Before every upload | repository root | `python3 dev/tests/instant.py` (and the other tests) → `ERRORS []` |
+| Deploy | GitHub | commit `index.html` and `stack_rules.json` **together**; Pages redeploys |
+| After deploy | the live site | submit one test stack, answer the questions, then check `intake_schedule_choices` in Table Editor |
+
+### Checks in Supabase
+
+```sql
+select schedule_code, created_at, choice->>'source' as source, choice->'experiment'->>'id' as experiment,
+       jsonb_array_length(choice->'tasks') as n_tasks
+from public.intake_schedule_choices order by created_at desc limit 20;
+```
+
+The save function accepts a code that has a completed intake (`intake_responses`) or a schedule (`intake_schedules`), and limits saves to 20 a minute and 300 in total per code.
+
+### Free-plan pausing
+
+A free Supabase project is paused after about a week without activity. The site still shows the instant schedule while paused (it needs no backend), but submissions and saves wait. Resume it in the Supabase dashboard; upgrading the plan or a scheduled keep-alive query avoids the pause.
+
